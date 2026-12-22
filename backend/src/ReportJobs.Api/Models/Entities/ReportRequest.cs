@@ -21,4 +21,9 @@ public class ReportRequest
 
     public bool TriggeredByRecurringJob { get; set; }
     public string? HangfireJobId { get; set; }
+
+    // Set the first time someone exports this report as a CSV (see IReportExportStorage) - the
+    // file itself lives in Blob Storage (or a local folder in dev), this just remembers its name
+    // so a second export request can be served without re-generating the file.
+    public string? ExportBlobName { get; set; }
 }

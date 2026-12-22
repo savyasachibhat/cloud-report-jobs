@@ -70,9 +70,14 @@ public class ReportProcessor(AppDbContext db)
         await db.SaveChangesAsync();
     }
 
+    // Shared with ReportsController's CSV export endpoint, so an export covers exactly the same
+    // window the summary text describes.
+    public static DateTime GetWindowStart(ReportType type) =>
+        type == ReportType.DailySummary ? DateTime.UtcNow.AddDays(-1) : DateTime.UtcNow.AddDays(-7);
+
     private async Task<string> BuildSummaryAsync(ReportType type)
     {
-        var since = type == ReportType.DailySummary ? DateTime.UtcNow.AddDays(-1) : DateTime.UtcNow.AddDays(-7);
+        var since = GetWindowStart(type);
         var sales = await db.Sales.Where(s => s.SoldAtUtc >= since).ToListAsync();
 
         var total = sales.Sum(s => s.Amount);

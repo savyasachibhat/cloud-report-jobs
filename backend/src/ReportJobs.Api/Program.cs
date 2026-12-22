@@ -1,6 +1,8 @@
+using Azure.Storage.Blobs;
 using Hangfire;
 using ReportJobs.Api.Data;
 using ReportJobs.Api.Jobs;
+using ReportJobs.Api.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi;
 
@@ -47,6 +49,23 @@ else
 }
 
 builder.Services.AddScoped<ReportProcessor>();
+
+// Cloud portfolio Milestone 2: a Blob Storage connection string in config switches this from
+// local-disk exports (the default - works with zero Azure setup) to real Blob Storage with
+// signed-URL downloads. Nothing else in the app needs to know which one is active - see
+// ReportsController's Export() endpoint, which only talks to IReportExportStorage.
+builder.Services.Configure<ReportExportOptions>(builder.Configuration.GetSection(ReportExportOptions.SectionName));
+var blobConnectionString = builder.Configuration["BlobStorage:ConnectionString"];
+if (!string.IsNullOrEmpty(blobConnectionString))
+{
+    builder.Services.AddSingleton(new BlobServiceClient(blobConnectionString));
+    builder.Services.AddScoped<IReportExportStorage, AzureBlobReportExportStorage>();
+}
+else
+{
+    builder.Services.AddScoped<LocalDiskReportExportStorage>();
+    builder.Services.AddScoped<IReportExportStorage>(sp => sp.GetRequiredService<LocalDiskReportExportStorage>());
+}
 
 builder.Services.AddHangfire(config =>
 {

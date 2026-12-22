@@ -2,3 +2,8 @@ bin/
 obj/
 *.user
 .vs/
+
+# Local report exports - only created when no Blob Storage connection string is configured
+# (local dev / running the test suite). See Storage/LocalDiskReportExportStorage.cs.
+App_Data/
+

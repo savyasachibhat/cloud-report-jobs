@@ -1,6 +1,8 @@
 # Report Jobs — Background Jobs & Scheduling
 
-A report generator built with ASP.NET Core 10, Hangfire, SQL Server, and a small Angular dashboard. This is project 5 of a [backend portfolio](../ROADMAP.md). This is also the first project in the portfolio with a real frontend — background job status is naturally something people want to *watch happen*, which is worth showing visually rather than only through Swagger.
+A report generator built with ASP.NET Core 10, Hangfire, SQL Server, and a small Angular dashboard. This started as project 5 of a backend portfolio and is now also the "evolving app" for a separate [cloud portfolio](../ROADMAP.md) (Milestones 1-6: deploy, managed data, IaC, CI/CD, security, containers) - see "Cloud portfolio additions" below for what's changed and its current (unverified-without-a-real-Azure-account) status.
+
+This is also the first project in the original backend portfolio with a real frontend — background job status is naturally something people want to *watch happen*, which is worth showing visually rather than only through Swagger.
 
 ## What this project shows
 
@@ -16,6 +18,8 @@ A report generator built with ASP.NET Core 10, Hangfire, SQL Server, and a small
 **1. Hangfire connects to the database before the app gets a chance to create it.** Unlike EF Core's `DbContext` (which only connects when actually queried), Hangfire's SQL Server storage connects and installs its own schema the moment it's configured — which happens during service registration, *before* this project's own migration step would otherwise run. On a brand-new database, Hangfire's connection failed outright. The fix: run the database migration manually, directly, before `AddHangfire(...)` is ever called — not after the app has started serving requests.
 
 **2. The usual "swap the provider for tests" trick doesn't work for Hangfire.** Every other project in this portfolio swaps a real backend for an in-memory one *after* the host is built, inside a test factory's `ConfigureServices`. That doesn't work here, because Hangfire's storage is already connected by the time a test factory gets a chance to intervene. The fix: branch on the ASP.NET Core *environment* instead, once, directly in `Program.cs` — the `Testing` environment (set by the test factory) gets fully in-memory EF Core and Hangfire storage from the start; everything else gets the real SQL Server-backed versions. A related discovery: Hangfire's retry delays are hardcoded by default, so a test proving retry behavior would otherwise sit through real backoff delays — those are also environment-aware now (near-instant in tests, realistic backoff in production), configured as one global retry filter instead of a `[AutomaticRetry]` attribute per job method.
+
+**3. (Found while adding the cloud portfolio's export tests) Every integration test class spins up its own real Hangfire in-memory server - and xUnit runs different test classes in parallel by default.** Adding a second Hangfire-heavy test class (`ReportExportTests`) made the *existing* test suite start failing, intermittently and then consistently, with reports that normally complete in under a second timing out after 10-20 seconds. Confirmed the cause directly: the same tests passed reliably in isolation (one test class at a time) and only failed when run together, with multiple Hangfire worker threads competing for the same CPU. The fix wasn't a bigger timeout (that just delays the same problem) - it was `[assembly: CollectionBehavior(DisableTestParallelization = true)]`, which makes every test class in this suite run sequentially instead of fighting each other for Hangfire's worker threads. Worth knowing for any future project that adds more than one Hangfire (or similarly resource-heavy) integration test class.
 
 ## Running locally
 
@@ -44,6 +48,7 @@ Dashboard: `http://localhost:4200`.
 | POST | `/api/reports/schedule` | Schedule a report to run at a future UTC time |
 | GET | `/api/reports` | List the 50 most recent reports |
 | GET | `/api/reports/{id}` | Get one report's status |
+| GET | `/api/reports/{id}/export` | Cloud portfolio Milestone 2: export the report's underlying sales as a CSV, return a (short-lived, signed) download URL |
 
 `CreateReportRequest` / `ScheduleReportRequest` take `reportType` (`DailySummary` or `WeeklySummary`) and `simulateFailuresBeforeSuccess` (0-3; 3 or more exhausts all attempts and ends in `Failed`).
 
@@ -54,7 +59,7 @@ cd backend
 dotnet test
 ```
 
-6 tests: normal completion, recovering after simulated failures, permanently failing after exhausting attempts, a scheduled (delayed) report, 404 for an unknown id, and list ordering. These run with the `Testing` environment — fully in-memory EF Core and Hangfire storage, real background processing and real retries, just not backed by SQL Server — and finish in a few seconds rather than sitting through realistic backoff delays.
+10 tests: the original 6 (normal completion, recovering after simulated failures, permanently failing after exhausting attempts, a scheduled (delayed) report, 404 for an unknown id, and list ordering) plus 4 for the cloud portfolio's export feature (before-completion rejection, a full export-then-download round trip producing a real CSV, idempotent re-export, 404 for an unknown report). These run with the `Testing` environment — fully in-memory EF Core and Hangfire storage, real background processing and real retries, just not backed by SQL Server — and the whole suite now runs sequentially (see "problem 3" above) rather than in parallel, which is slightly slower wall-clock but actually reliable.
 
 The frontend has a couple of basic component tests (`npm test` from `frontend/`); the real verification for the UI was running it against the live backend and watching report status update across all four states.
 
@@ -73,6 +78,7 @@ The frontend has a couple of basic component tests (`npm test` from `frontend/`)
 
 | Package | Version | Why it's used |
 |---|---|---|
+| `Azure.Storage.Blobs` | `12.26.0` | Cloud portfolio Milestone 2: uploads CSV exports and generates signed (SAS) download URLs when a Blob Storage connection string is configured |
 | `Hangfire.AspNetCore` | `1.8.25` | Runs background, delayed, and recurring jobs and hosts the `/hangfire` dashboard |
 | `Hangfire.SqlServer` | `1.8.25` | Persists Hangfire jobs in SQL Server so queued work survives restarts |
 | `Hangfire.InMemory` | `1.0.0` | Swaps in memory-backed job storage during the `Testing` environment |
@@ -120,15 +126,32 @@ The frontend has a couple of basic component tests (`npm test` from `frontend/`)
       Models/
         Entities/
         Dtos/
+      Storage/              # IReportExportStorage - local-disk vs Blob Storage (cloud portfolio Milestone 2)
     tests/ReportJobs.Tests/
       Integration/
+    Dockerfile               # cloud portfolio Milestone 1/6 - not yet verified with a real `docker build`
   frontend/
     src/app/
       models/
       services/
       reports-dashboard/   # the one page: request a report, watch the history table update
+infra/                       # cloud portfolio Milestones 1-3 - see infra/bicep/README.md and infra/terraform/README.md
+  bicep/
+  terraform/
+.github/workflows/            # cloud portfolio Milestone 4 - see .github/workflows/README.md
 ```
 
-## Next steps (not yet done)
+## Cloud portfolio additions (Milestones 1-4 authored, none yet deployed)
 
-Docker, automatic testing on every push (CI/CD), and putting this online with a live link — still to do for every project in the portfolio, see [ROADMAP.md](../ROADMAP.md).
+This app is also the subject of a separate [cloud portfolio](../ROADMAP.md) - Azure deployment, managed data, infrastructure-as-code, CI/CD, security, and containers, layered directly onto this repo rather than built as new standalone projects. Everything below was written and validated as far as possible **without an Azure account**, because none existed yet at the time - see each piece's own status note for exactly what "validated" means for it:
+
+| Milestone | What was added | Verified | Not yet verified |
+|---|---|---|---|
+| 1 - Deploy | `backend/Dockerfile`, `backend/.dockerignore` | Follows the standard Microsoft multi-stage .NET pattern | Never run through a real `docker build` - no Docker Desktop on the machine this was written on |
+| 2 - Managed data | `Storage/IReportExportStorage` + local-disk and Blob implementations, `GET /api/reports/{id}/export` | Full integration test coverage, including the local-disk code path actually writing and serving a real file | The Blob Storage implementation itself - no Azure account to point it at yet |
+| 3 / 3b - IaC | `infra/bicep/`, `infra/terraform/` | `bicep build` and `terraform validate` both pass cleanly (syntax, types, resource schema) | Never deployed - `az deployment group what-if`/`terraform plan` need real Azure credentials, which will likely surface at least one logic mistake these checks can't catch |
+| 4 - CI/CD | `.github/workflows/ci-cd.yml` | YAML is syntactically valid and follows the documented `azure/login` + OIDC pattern | Never executed - no GitHub secrets/variables or federated credential configured yet (see `.github/workflows/README.md`) |
+
+**A genuine, found-not-assumed limitation worth knowing**: this machine's corporate endpoint protection blocks normal installers (MSI-based `winget` installs failed for similar tooling on other projects in this portfolio set) - but the *standalone* Bicep and Terraform CLI binaries (plain `.exe`/`.zip` downloads, no installer wizard) ran without any issue. That's how `bicep build`/`terraform validate` above were actually run on this machine, despite neither tool being "installed" in the normal sense.
+
+Milestones 5 (Key Vault, Managed Identity, Entra ID) through 8 (observability) still need a real Azure account to even start - see `SETUP-GUIDE.md` in the cloud portfolio root for how to get a personal machine ready to pick this up.

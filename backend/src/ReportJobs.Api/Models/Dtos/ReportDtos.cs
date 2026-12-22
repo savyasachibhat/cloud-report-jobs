@@ -18,3 +18,5 @@ public record ReportResponse(
     string? ResultSummary,
     string? ErrorMessage,
     bool TriggeredByRecurringJob);
+
+public record ReportExportResponse(string DownloadUrl);

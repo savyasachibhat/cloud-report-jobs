@@ -22,6 +22,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(r => r.Status).HasConversion<string>().HasMaxLength(20);
             e.Property(r => r.ErrorMessage).HasMaxLength(1000);
             e.Property(r => r.ResultSummary).HasMaxLength(2000);
+            e.Property(r => r.ExportBlobName).HasMaxLength(200);
         });
     }
 }
