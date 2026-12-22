@@ -28,7 +28,7 @@ az role assignment create `
 #    secret at all, scoped to this specific repo and branch
 az ad app federated-credential create `
   --id <appId> `
-  --parameters '{\"name\":\"github-main-branch\",\"issuer\":\"https://token.actions.githubusercontent.com\",\"subject\":\"repo:<your-github-username>/background-job:ref:refs/heads/main\",\"audiences\":[\"api://AzureADTokenExchange\"]}'
+  --parameters '{\"name\":\"github-main-branch\",\"issuer\":\"https://token.actions.githubusercontent.com\",\"subject\":\"repo:<your-github-username>/cloud-report-jobs:ref:refs/heads/main\",\"audiences\":[\"api://AzureADTokenExchange\"]}'
 ```
 
 ## GitHub repo configuration needed (Settings -> Secrets and variables -> Actions)
