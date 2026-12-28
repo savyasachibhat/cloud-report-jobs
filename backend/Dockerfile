@@ -25,7 +25,7 @@ RUN dotnet restore "src/ReportJobs.Api/ReportJobs.Api.csproj"
 COPY src/ReportJobs.Api/ src/ReportJobs.Api/
 RUN dotnet publish "src/ReportJobs.Api/ReportJobs.Api.csproj" -c Release -o /app/publish --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS final
 WORKDIR /app
 
 # curl for the HEALTHCHECK instruction below - Docker runs that command *inside* this container
