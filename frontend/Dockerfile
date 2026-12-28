@@ -8,7 +8,7 @@
 # only genuinely untested part is the container packaging around it, and nginx serving the result:
 #   docker build -t report-jobs-frontend .
 #   docker run -p 8081:8080 report-jobs-frontend
-FROM node:22-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 
 # Same npm-ci-with-only-package-files-first trick as the backend's csproj-first restore - the
