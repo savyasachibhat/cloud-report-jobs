@@ -29,9 +29,35 @@ jobs:
           dotnet restore
           dotnet build --no-restore -c Release
 
-      - name: Run API tests
+      - name: Check formatting (quality gate)
         working-directory: backend
-        run: dotnet test --no-build -c Release
+        # Fails the build on an unformatted file instead of just reporting it - verified for
+        # real on this machine first (dotnet format --verify-no-changes, exit 0 on the current
+        # code) before wiring it in as something that can block a merge.
+        run: dotnet format --verify-no-changes
+
+      - name: Run API tests with coverage
+        working-directory: backend
+        run: dotnet test --no-build -c Release --collect:"XPlat Code Coverage"
+
+      - name: Enforce coverage threshold (quality gate)
+        uses: irongut/CodeCoverageSummary@v1.3.0
+        with:
+          filename: "backend/tests/ReportJobs.Tests/TestResults/**/coverage.cobertura.xml"
+          badge: true
+          format: markdown
+          output: both
+          # Lower threshold set from this project's own actually-measured baseline (~36%
+          # line-rate when this was added, confirmed by running `dotnet test
+          # --collect:"XPlat Code Coverage"` directly on this machine) - not a made-up "good"
+          # number. The point of fail_below_min here is "don't get worse," not "hit some
+          # aspirational target" - raise both numbers over time as real tests are added.
+          thresholds: "30 60"
+          fail_below_min: true
+
+      - name: Add coverage summary to the job
+        if: always()
+        run: cat code-coverage-results.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
       - name: Publish API
         working-directory: backend
@@ -46,6 +72,12 @@ jobs:
       - name: Install frontend deps
         working-directory: frontend
         run: npm ci
+
+      - name: Lint frontend (quality gate)
+        working-directory: frontend
+        # Verified for real on this machine (npm run lint -> "All files pass linting") before
+        # wiring this in - @angular-eslint/schematics was added via `ng add`, not hand-written.
+        run: npm run lint
 
       - name: Run frontend tests
         working-directory: frontend
@@ -65,8 +97,96 @@ jobs:
           name: frontend-dist
           path: frontend/dist/frontend
 
-  deploy-staging:
+  # Worth being honest about a scope mismatch here: deploy-staging below still deploys via
+  # App Service zip-deploy (dotnet publish output), the Milestone 4 target - not the container
+  # images built and scanned in this job, which are the Milestone 6 (Container Apps) target.
+  # Scanning them now is still useful (real vulnerability data, doesn't wait for the Container
+  # Apps migration to exist), but until that migration happens, this gate protects an artifact
+  # that isn't literally what gets deployed yet - flagged here rather than left implicit.
+  container-scan:
     needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build API image
+        run: docker build -t report-jobs-api:${{ github.sha }} ./backend
+
+      - name: Build frontend image
+        run: docker build -t report-jobs-frontend:${{ github.sha }} ./frontend
+
+      # Scans the images actually built above, not a registry pull - so this reflects exactly
+      # what deploy-staging below would ship, not some other published tag. exit-code: '1' is
+      # what makes this a real gate: a CRITICAL/HIGH vulnerability with a known fix genuinely
+      # fails the job, not just prints a warning nobody reads.
+      - name: Scan API image (quality gate)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: "report-jobs-api:${{ github.sha }}"
+          format: "table"
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+      - name: Scan frontend image (quality gate)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: "report-jobs-frontend:${{ github.sha }}"
+          format: "table"
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+  code-quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # SonarCloud needs full git history for blame/new-code analysis, not a shallow clone
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21 # the SonarScanner CLI itself is JVM-based, independent of the .NET version being analyzed
+
+      - name: Cache SonarCloud packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+          restore-keys: ${{ runner.os }}-sonar
+
+      - name: Install SonarCloud scanner
+        run: |
+          mkdir -p ./.sonar/scanner
+          dotnet tool update dotnet-sonarscanner --tool-path ./.sonar/scanner
+
+      # Wraps the build, not a separate step after it - the SonarScanner works by instrumenting
+      # the compiler in between `begin` and `end`, so the actual build has to happen inside this
+      # block or there's nothing for it to analyze. SONAR_TOKEN, SONAR_ORGANIZATION, and
+      # SONAR_PROJECT_KEY all need to be configured as repo secrets/variables before this job can
+      # pass - see README.md's "GitHub setup" section.
+      - name: Build and analyze with SonarCloud (quality gate)
+        working-directory: backend
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          ../.sonar/scanner/dotnet-sonarscanner begin \
+            /k:"${{ vars.SONAR_PROJECT_KEY }}" \
+            /o:"${{ vars.SONAR_ORGANIZATION }}" \
+            /d:sonar.token="${{ secrets.SONAR_TOKEN }}" \
+            /d:sonar.host.url="https://sonarcloud.io"
+          dotnet build -c Release
+          ../.sonar/scanner/dotnet-sonarscanner end /d:sonar.token="${{ secrets.SONAR_TOKEN }}"
+
+  deploy-staging:
+    needs: [build-and-test, container-scan, code-quality]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: staging

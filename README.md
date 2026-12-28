@@ -4,6 +4,82 @@ A report generator built with ASP.NET Core 10, Hangfire, SQL Server, and a small
 
 This is also the first project in the original backend portfolio with a real frontend — background job status is naturally something people want to *watch happen*, which is worth showing visually rather than only through Swagger.
 
+## What was added in the developer-level DevOps pass
+
+A dedicated follow-up pass, after Milestones 1-4's original authoring was already done, that
+expanded Milestone 6 and 8 and added quality gates to Milestone 4 - see `ROADMAP.md`'s
+"Developer-level DevOps topics" table for the full reasoning behind each item and why this was
+scoped at a *developer's* level (build/containerize/deploy/debug your own service), not a
+platform-engineer's level (Helm, Operators, service mesh - explicitly out of scope). Kept
+separate from the rest of this README on purpose, same reasoning as the backend portfolio's
+`08-payments-webhooks`/`10-microservices` production-hardening passes:
+
+- **Docker, done properly** — tool: Docker (multi-stage builds, already in place). Hardened:
+  both Dockerfiles now run as non-root (`USER $APP_UID` on the API - Microsoft's own documented
+  non-root user baked into every .NET 8+ Linux image, confirmed via the .NET team's blog before
+  using it; the frontend's nginx image made fully non-root too, not just its worker processes,
+  since port 8080 isn't privileged), both have a real `HEALTHCHECK` hitting an actual `/health`
+  endpoint, both lint clean with `hadolint`.
+- **Kubernetes basics** — tool: Kubernetes (manifests only - see `k8s/`). Used to deploy the same
+  two images as a Deployment + Service + ConfigMap + Secret + Ingress + HorizontalPodAutoscaler -
+  the basics list from the gap-check, not Helm/Operators/service mesh. All 8 manifests validated
+  offline with `kubeconform` (no cluster needed for that check).
+- **Pipeline quality gates** — tools: `dotnet format`, Angular ESLint (via `ng add
+  @angular-eslint/schematics`, not hand-written), `irongut/CodeCoverageSummary`, Dependabot,
+  `aquasecurity/trivy-action`, SonarCloud. Used to make the CI pipeline actually block a bad
+  merge (unformatted code, a lint failure, a coverage regression, a scannable container
+  vulnerability, a Sonar-flagged code smell) instead of only running tests.
+- **Deployment strategies** — pattern: documented in `.github/workflows/README.md`, no new tool.
+  Named what the existing staging-slot swap already is (blue-green), wrote the actual rollback
+  command, and noted what changes once Container Apps (Milestone 6) replaces App Service
+  (revision-based traffic splitting - real canary deploys, not just an instant swap).
+- **Logging & alerting in practice** — tools: Prometheus + Grafana, added *alongside*
+  Application Insights, not instead of it (see `infra/monitoring/`). Used because Application
+  Insights alone is Azure-only; this is the portable, works-everywhere version of the same
+  concept, and the more broadly useful one to actually practice.
+- **Git workflow, Linux/shell, networking basics** — no project artifact for these (they aren't
+  things you "build"); see "Skills practiced, not built" below for exactly where each one shows
+  up in this repo as it stands.
+
+## Skills practiced, not built
+
+Three of the items from the DevOps gap-check aren't project artifacts - they're things this
+repo's own construction already exercises, collected here as a reference rather than invented as
+a separate toy exercise:
+
+**Git workflow.** This repo's own history (and the cloud portfolio's other repos) is built as:
+a feature branch per milestone → a pull request into `main` → a semantic-version git tag on
+each milestone's merge commit (`v0.1.0` for Milestone 1, `v0.2.0` for Milestone 2, and so on -
+`git tag -a v0.6.0 -m "Milestone 6: containers & orchestration" && git push --tags`). Conflicts,
+when they happen, get resolved by rebasing the feature branch onto the latest `main`
+(`git fetch origin && git rebase origin/main`) before opening the PR, not by merging `main` into
+the feature branch - keeps the history linear and each milestone's diff readable on its own.
+
+**Linux & shell basics.** Every container here is Linux-based (both Dockerfiles, `kind`/AKS
+nodes) - `docker exec -it <container> sh`, reading `kubectl logs -f deployment/report-jobs-api`
+or `az containerapp logs show`, and the shell commands inside both Dockerfiles themselves
+(`apt-get`, `chown`, `sed`) *are* the real-world version of this skill, not a separate exercise.
+A few commands worth knowing cold, collected here because they come up constantly working with
+this repo specifically:
+
+```bash
+docker compose logs -f api              # tail one service's logs
+docker exec -it <container-id> sh       # a shell inside a running container
+kubectl get pods -w                     # watch pods come up/restart in real time
+kubectl describe pod <name>             # why a pod won't start - almost always the real answer
+curl -s http://localhost:5119/health    # the same check Docker/Kubernetes run automatically
+```
+
+**Networking basics.** `frontend/nginx.conf` (this pass) *is* a reverse proxy - it's the exact
+same concept as `10-microservices`' YARP gateway in the backend portfolio, just a different
+implementation. The Kubernetes Ingress (`k8s/ingress.yaml`) is a second reverse proxy doing the
+same job at the cluster edge instead of inside one container. DNS shows up as Docker Compose's
+and Kubernetes' own internal service-name resolution (`api`, `prometheus`, `sqlserver` all
+resolve without a real DNS server, by design) - and HTTPS/TLS is the one piece still pending
+real verification, deferred to Milestone 1's Azure deployment (App Service/Container Apps both
+provision a TLS certificate for a custom domain automatically; nothing in this repo terminates
+TLS itself yet).
+
 ## What this project shows
 
 - **Fire-and-forget jobs.** `POST /api/reports` returns right away with status `Pending`; the actual report runs on a background worker thread, not on the request.
@@ -87,6 +163,8 @@ The frontend has a couple of basic component tests (`npm test` from `frontend/`)
 | `Microsoft.EntityFrameworkCore.Design` | `10.0.1` | Lets `dotnet-ef` generate migrations from our C# models |
 | `Swashbuckle.AspNetCore` | `11.0.1` | Serves Swagger UI for enqueueing and inspecting reports |
 | `System.Security.Cryptography.Pkcs` | `9.0.23` | Explicit version pin for cryptographic support needed by SQL Server libraries |
+| `Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore` | `10.0.1` | DevOps pass: `AddDbContextCheck<AppDbContext>()` for `/health` - a real endpoint for Docker's `HEALTHCHECK` and Kubernetes' liveness/readiness probes to hit |
+| `prometheus-net.AspNetCore` | `8.2.1` | DevOps pass: exposes `/metrics` in Prometheus format (`app.MapMetrics()`) - request counts, durations, and in-progress counts, verified live by actually curling the endpoint |
 
 **Frontend packages (`frontend/`)**
 
@@ -99,6 +177,7 @@ The frontend has a couple of basic component tests (`npm test` from `frontend/`)
 | `@angular/cli`, `@angular/build`, `@angular/compiler-cli` | `^20.3.x` | Dev server, compiler, and production build tooling |
 | `typescript` | `~5.9.2` | Type-safe frontend code |
 | `jasmine-core`, `karma`, `karma-chrome-launcher`, `karma-coverage`, `karma-jasmine`, `karma-jasmine-html-reporter`, `@types/jasmine` | Standard Angular dev deps | Runs Angular component tests in Chrome with coverage |
+| `angular-eslint`, `eslint`, `typescript-eslint` | `20.7.0` / `^9.39.1` / `8.46.4` | DevOps pass: added via `ng add @angular-eslint/schematics@20.7.0` (not hand-written config) - `npm run lint` is now a real CI quality gate |
 
 **Backend testing packages**
 
@@ -129,28 +208,40 @@ The frontend has a couple of basic component tests (`npm test` from `frontend/`)
       Storage/              # IReportExportStorage - local-disk vs Blob Storage (cloud portfolio Milestone 2)
     tests/ReportJobs.Tests/
       Integration/
-    Dockerfile               # cloud portfolio Milestone 1/6 - not yet verified with a real `docker build`
+    Dockerfile               # cloud portfolio Milestone 1/6 - hardened (non-root, HEALTHCHECK), hadolint-clean
   frontend/
     src/app/
       models/
       services/
       reports-dashboard/   # the one page: request a report, watch the history table update
-infra/                       # cloud portfolio Milestones 1-3 - see infra/bicep/README.md and infra/terraform/README.md
+    Dockerfile               # cloud portfolio Milestone 6 - multi-stage, nginx, non-root, hadolint-clean
+    nginx.conf                # SPA fallback + /api reverse proxy to the backend container
+    src/environments/environment.container.ts  # relative /api URL for the nginx-proxied build
+docker-compose.yml           # cloud portfolio Milestone 6 - api + frontend + sqlserver + azurite + prometheus + grafana
+k8s/                         # cloud portfolio Milestone 6 - see k8s/README.md
+infra/                       # cloud portfolio Milestones 1-3, 8 - see each subfolder's own README.md
   bicep/
   terraform/
-.github/workflows/            # cloud portfolio Milestone 4 - see .github/workflows/README.md
+  monitoring/                 # cloud portfolio Milestone 8 - Prometheus + Grafana, see infra/monitoring/README.md
+.github/
+  workflows/                  # cloud portfolio Milestone 4 - see .github/workflows/README.md
+  dependabot.yml               # cloud portfolio Milestone 4 (quality gates)
 ```
 
-## Cloud portfolio additions (Milestones 1-4 authored, none yet deployed)
+## Cloud portfolio additions (Milestones 1-4, 6, 8 authored, none yet deployed)
 
-This app is also the subject of a separate [cloud portfolio](../ROADMAP.md) - Azure deployment, managed data, infrastructure-as-code, CI/CD, security, and containers, layered directly onto this repo rather than built as new standalone projects. Everything below was written and validated as far as possible **without an Azure account**, because none existed yet at the time - see each piece's own status note for exactly what "validated" means for it:
+This app is also the subject of a separate [cloud portfolio](../ROADMAP.md) - Azure deployment, managed data, infrastructure-as-code, CI/CD, security, and containers, layered directly onto this repo rather than built as new standalone projects. Everything below was written and validated as far as possible **without an Azure account or Docker**, because neither existed yet at the time - see each piece's own status note for exactly what "validated" means for it:
 
 | Milestone | What was added | Verified | Not yet verified |
 |---|---|---|---|
-| 1 - Deploy | `backend/Dockerfile`, `backend/.dockerignore` | Follows the standard Microsoft multi-stage .NET pattern | Never run through a real `docker build` - no Docker Desktop on the machine this was written on |
+| 1 - Deploy | `backend/Dockerfile`, `backend/.dockerignore` | Follows the standard Microsoft multi-stage .NET pattern; lints clean with `hadolint` | Never run through a real `docker build` - no Docker Desktop on the machine this was written on |
 | 2 - Managed data | `Storage/IReportExportStorage` + local-disk and Blob implementations, `GET /api/reports/{id}/export` | Full integration test coverage, including the local-disk code path actually writing and serving a real file | The Blob Storage implementation itself - no Azure account to point it at yet |
 | 3 / 3b - IaC | `infra/bicep/`, `infra/terraform/` | `bicep build` and `terraform validate` both pass cleanly (syntax, types, resource schema) | Never deployed - `az deployment group what-if`/`terraform plan` need real Azure credentials, which will likely surface at least one logic mistake these checks can't catch |
-| 4 - CI/CD | `.github/workflows/ci-cd.yml` | YAML is syntactically valid and follows the documented `azure/login` + OIDC pattern | Never executed - no GitHub secrets/variables or federated credential configured yet (see `.github/workflows/README.md`) |
+| 4 - CI/CD + quality gates | `.github/workflows/ci-cd.yml`, `.github/dependabot.yml` | YAML valid (`actionlint`); `dotnet format`/`npm run lint`/coverage-collection steps all individually run for real on this machine first; deployment-strategy writeup in `.github/workflows/README.md` | Never executed as an actual workflow run - no GitHub secrets/variables, SonarCloud account, or federated credential configured yet |
+| 6 - Containers & orchestration | `backend/Dockerfile` + `frontend/Dockerfile` (hardened: non-root, `HEALTHCHECK`), `docker-compose.yml`, `k8s/` (Deployment/Service/ConfigMap/Secret/Ingress/HPA for both API and frontend) | Both Dockerfiles hadolint-clean; the Angular "container" build config verified for real (`npm run build -- --configuration container` + confirmed `apiBaseUrl:"/api"` in the output bundle); all 8 K8s manifests pass `kubeconform` schema validation; a real, caught-before-shipping bug fixed along the way (an Ingress rewrite rule that would have stripped the `/api` prefix the controllers actually need) | Never run through a real `docker build`/`docker compose up`/`kubectl apply` - no Docker, no cluster, on this machine |
+| 8 - Monitoring (Prometheus/Grafana half) | `infra/monitoring/` (scrape config, 2 alert rules, Grafana datasource + dashboard provisioning) | The API's `/metrics` endpoint itself verified live (ran the API, curled `/metrics`, confirmed real output) - every PromQL expression in the alerts and dashboard is built against metric names confirmed from that live output, not guessed | Prometheus/Grafana containers themselves never run - the alerts have never actually evaluated against real traffic |
+
+A genuine, found-not-assumed limitation worth repeating from Milestones 1-4 (it recurred twice more during this later pass): an incorrect assumption ("the official nginx image already runs fully as non-root," "`kubectl --dry-run=client` needs no cluster") was caught *before* it shipped, both times, by checking rather than trusting a plausible-sounding recollection - see `frontend/Dockerfile`'s and `k8s/README.md`'s own comments for exactly what was wrong and how it was found.
 
 **A genuine, found-not-assumed limitation worth knowing**: this machine's corporate endpoint protection blocks normal installers (MSI-based `winget` installs failed for similar tooling on other projects in this portfolio set) - but the *standalone* Bicep and Terraform CLI binaries (plain `.exe`/`.zip` downloads, no installer wizard) ran without any issue. That's how `bicep build`/`terraform validate` above were actually run on this machine, despite neither tool being "installed" in the normal sense.
 

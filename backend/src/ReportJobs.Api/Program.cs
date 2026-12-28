@@ -5,6 +5,7 @@ using ReportJobs.Api.Jobs;
 using ReportJobs.Api.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi;
+using Prometheus;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -105,6 +106,12 @@ builder.Services.AddHangfireServer(options =>
     }
 });
 
+// Cloud portfolio Milestone 6: Docker's HEALTHCHECK instruction and Kubernetes' liveness/
+// readiness probes both need a real endpoint to hit - "is the process still running" isn't a
+// meaningful check on its own (a deadlocked or DB-less process is still "running"). This checks
+// the one real dependency the API has at request time.
+builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("database");
+
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
     options.SwaggerDoc("v1", new OpenApiInfo { Title = "Report Jobs", Version = "v1" }));
@@ -124,10 +131,17 @@ app.UseCors("AllowFrontend");
 
 app.UseHttpsRedirection();
 
+// Cloud portfolio Milestone 8: Prometheus scrapes this API's /metrics endpoint (see
+// infra/monitoring/prometheus.yml) - HTTP request counts, durations, and in-progress counts
+// out of the box from prometheus-net.AspNetCore, no custom metric code needed for the basics.
+app.UseHttpMetrics();
+app.MapMetrics();
+
 // Wide open on purpose - this is a local demo project, not a production deployment. A real
 // deployment would restrict this with an IDashboardAuthorizationFilter.
 app.UseHangfireDashboard("/hangfire", new DashboardOptions { Authorization = [] });
 
+app.MapHealthChecks("/health");
 app.MapControllers();
 
 if (!isTesting)

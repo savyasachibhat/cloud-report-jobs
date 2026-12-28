@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  labels:
+    app: report-jobs-frontend
+spec:
+  selector:
+    app: report-jobs-frontend
+  ports:
+    - port: 8080
+      targetPort: 8080
+  type: ClusterIP

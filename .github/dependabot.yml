@@ -1,0 +1,31 @@
+# Cloud portfolio Milestone 4 (quality gates). Opens a PR automatically when a dependency has a
+# newer version - including security patches, which is the main reason this exists. Not run/
+# tested here (Dependabot only activates once this file is on GitHub, inside a real repo with
+# Dependabot enabled in Settings), but the schema itself is stable and well-documented - written
+# directly against it, not guessed.
+version: 2
+updates:
+  - package-ecosystem: "nuget"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "docker"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "docker"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"

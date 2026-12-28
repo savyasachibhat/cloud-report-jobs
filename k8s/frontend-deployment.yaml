@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: report-jobs-frontend
+  labels:
+    app: report-jobs-frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: report-jobs-frontend
+  template:
+    metadata:
+      labels:
+        app: report-jobs-frontend
+    spec:
+      # Matches frontend/Dockerfile's USER nginx - the image's master process is made non-root
+      # there specifically so this Pod-level securityContext is meaningful, not just decorative.
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: frontend
+          image: report-jobs-frontend:latest # replace with your registry's real tag
+          ports:
+            - containerPort: 8080
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10

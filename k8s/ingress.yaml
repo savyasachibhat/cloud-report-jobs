@@ -1,0 +1,33 @@
+# Needs an Ingress Controller already running in the cluster (e.g. ingress-nginx) - this
+# resource is only a routing rule, it does nothing by itself without one. See k8s/README.md.
+#
+# Deliberately no path-rewriting here (no "strip the /api prefix before forwarding" annotation,
+# which an earlier draft of this file had) - ReportsController is routed at `api/reports`
+# (`[Route("api/reports")]`), so the incoming path must reach the API service *with* its /api
+# prefix intact, not stripped. A rewrite-target here would have silently 404'd every request.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: report-jobs-ingress
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          # Listed before the frontend's catch-all "/" for readability - ingress-nginx actually
+          # resolves overlapping Prefix paths by specificity (longest match wins), not by the
+          # order they're declared in, so this isn't load-bearing, just clearer to read.
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port:
+                  number: 8080
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 8080

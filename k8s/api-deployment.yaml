@@ -1,0 +1,61 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: report-jobs-api
+  labels:
+    app: report-jobs-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: report-jobs-api
+  template:
+    metadata:
+      labels:
+        app: report-jobs-api
+    spec:
+      # Matches the Dockerfile's own USER $APP_UID - 1654 is Microsoft's documented, fixed UID
+      # for the non-root "app" user baked into every .NET 8+ Linux container image (confirmed
+      # directly against the .NET team's own blog post before writing this number down, not
+      # assumed - getting it wrong here would mean the Pod and the image disagree about which
+      # user actually owns the files copied in at build time).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654
+      containers:
+        - name: api
+          image: report-jobs-api:latest # replace with your registry's real tag, e.g. ACR
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: report-jobs-config
+            - secretRef:
+                name: report-jobs-secrets
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          # Kubernetes probes are NOT the same mechanism as the Dockerfile's HEALTHCHECK - the
+          # kubelet makes this HTTP call directly over the Pod's network namespace from outside
+          # the container, so no curl/wget needs to exist inside the image for this to work
+          # (unlike Docker's own HEALTHCHECK, which does need something runnable in-container).
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3

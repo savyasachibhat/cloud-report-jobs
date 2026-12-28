@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: report-jobs-config
+  labels:
+    app: report-jobs-api
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  ReportExport__BlobContainerName: "report-exports"
+  ReportExport__SignedUrlLifetime: "00:15:00"

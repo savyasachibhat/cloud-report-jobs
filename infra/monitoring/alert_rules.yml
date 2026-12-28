@@ -1,0 +1,38 @@
+# Two real alerts, not placeholders - both built directly against metric names confirmed live
+# on this machine (ran the API, curled /metrics, read the actual output) rather than guessed
+# from prometheus-net's docs alone. NOT YET EVALUATED against real traffic - no Prometheus
+# running here to confirm these PromQL expressions actually fire under a simulated failure the
+# way 10-microservices' k6 load test was designed to exercise its own alerts (see that
+# project's load-test/README.md) - that's the natural next verification step once Docker/a
+# real cluster exists.
+groups:
+  - name: report-jobs-api
+    rules:
+      - alert: HighErrorRate
+        # Percentage of requests in the last 5 minutes that returned a 5xx status, across every
+        # endpoint - a real request-level failure rate, not an approximation.
+        expr: |
+          (
+            sum(rate(http_request_duration_seconds_count{code=~"5.."}[5m]))
+            /
+            sum(rate(http_request_duration_seconds_count[5m]))
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Report Jobs API error rate above 5%"
+          description: "More than 5% of requests have returned a 5xx response over the last 5 minutes."
+
+      - alert: HighP95Latency
+        # The 95th percentile of request duration, not the average - an average can look fine
+        # while a meaningful fraction of real users (and the Hangfire dashboard polling every 2
+        # seconds - see the main README) are actually having a slow experience.
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le)) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Report Jobs API p95 latency above 2 seconds"
+          description: "95% of requests are completing in under this long: check if SQL Server or Hangfire's worker pool is the bottleneck."

@@ -1,0 +1,21 @@
+# Needs the metrics-server add-on running in the cluster (enabled by default on AKS; on
+# kind/minikube it's a separate `minikube addons enable metrics-server` or manifest install) -
+# without it, the HPA has no CPU data to scale on and just sits idle reporting "unknown".
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: report-jobs-api-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: report-jobs-api
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

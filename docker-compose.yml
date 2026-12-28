@@ -1,0 +1,109 @@
+# Cloud portfolio Milestone 6. Local multi-service dev environment - the whole point of
+# docker-compose here, as opposed to the Dockerfiles alone: `docker compose up` brings up the
+# API, the frontend, a real SQL Server, and a local Blob Storage emulator together, wired to
+# each other by service name, with no manual connection-string juggling.
+#
+# NOT YET RUN - no Docker on the machine this was written on (see README.md). Syntax-checked
+# with `yq` (a standalone YAML processor, not docker-compose-schema-aware, but it does catch
+# malformed YAML) - a real `docker compose config` / `docker compose up` still needs to happen
+# before trusting this fully. Try it with:
+#   docker compose up --build
+#   -> frontend: http://localhost:4200, API directly: http://localhost:5611, Swagger: /swagger
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      # Local-dev-only password, not a secret worth protecting - this container only ever runs
+      # on localhost, torn down and recreated from this file every time. Never use a hardcoded
+      # password like this for anything that isn't a throwaway local container (see Milestone 5
+      # for how the real Azure SQL connection string is actually handled - Key Vault + Managed
+      # Identity, never a plain string like this one).
+      MSSQL_SA_PASSWORD: "LocalDev#Passw0rd!"
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      # NOT LIVE-VERIFIED - the exact sqlcmd path moved between mssql-tools and mssql-tools18
+      # across different SQL Server container image versions; confirm this path is still correct
+      # for whatever image tag is actually pulled before relying on this healthcheck.
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  azurite:
+    # Microsoft's own official local emulator for Blob/Queue/Table Storage - lets
+    # IReportExportStorage's Blob Storage code path run and be exercised locally, without a real
+    # Azure Storage account, the same way SQL Server above stands in for Azure SQL.
+    image: mcr.microsoft.com/azure-storage/azurite:latest
+    command: "azurite-blob --blobHost 0.0.0.0 --blobPort 10000"
+    ports:
+      - "10000:10000"
+    volumes:
+      - azurite-data:/data
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "5611:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=ReportJobsDb;User Id=sa;Password=LocalDev#Passw0rd!;TrustServerCertificate=True;"
+      # Azurite's publicly documented, well-known development account key - this is a shared
+      # constant from Microsoft's own Azurite docs, used by every local Azurite setup, not a
+      # secret specific to this project.
+      BlobStorage__ConnectionString: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;"
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      azurite:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "4200:8080"
+    depends_on:
+      - api
+
+  # Cloud portfolio Milestone 8 - scrapes the API's /metrics endpoint (see
+  # infra/monitoring/prometheus.yml and Program.cs's app.MapMetrics()).
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/monitoring/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - api
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      # Local-dev-only, same discipline as sqlserver's SA password above - never use a
+      # hardcoded admin password like this anywhere that isn't a throwaway local container.
+      GF_SECURITY_ADMIN_PASSWORD: "LocalDev#Passw0rd!"
+    volumes:
+      - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  sqlserver-data:
+  azurite-data:
+  prometheus-data:
+  grafana-data:
