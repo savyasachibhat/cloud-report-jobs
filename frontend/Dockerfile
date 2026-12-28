@@ -25,7 +25,7 @@ COPY . .
 # actually contains `apiBaseUrl:"/api"`, not the dev default.
 RUN npm run build -- --configuration container
 
-FROM nginx:1.27-alpine AS final
+FROM nginx:1.31-alpine AS final
 
 # The official nginx image's *worker* processes already drop to a non-root `nginx` user by
 # default, but the *master* process itself still starts as root (it needs root to bind port 80
