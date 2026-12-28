@@ -13,7 +13,7 @@
 #   docker build -t report-jobs-api .
 #   docker run -p 8080:8080 report-jobs-api
 #   curl http://localhost:8080/health
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 # Copy just the csproj first so `dotnet restore` gets its own Docker layer - as long as the
